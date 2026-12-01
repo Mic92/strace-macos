@@ -4,8 +4,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
-    treefmt-nix.url = "github:numtide/treefmt-nix";
-    treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -16,10 +14,9 @@
         "x86_64-darwin"
       ];
 
-      imports = [ inputs.treefmt-nix.flakeModule ];
-
       perSystem =
         {
+          config,
           pkgs,
           lib,
           self',
@@ -53,15 +50,70 @@
             };
           };
 
-          checks = lib.mapAttrs' (n: lib.nameValuePair "package-${n}") self'.packages;
+          checks = lib.mapAttrs' (n: lib.nameValuePair "package-${n}") self'.packages // {
+            treefmt =
+              pkgs.runCommand "treefmt-check"
+                {
+                  nativeBuildInputs = [
+                    config.formatter
+                    pkgs.git
+                  ];
+                }
+                ''
+                  cp -r ${inputs.self} source
+                  chmod -R +w source
+                  cd source
+                  # treefmt lists the files to format through git
+                  git init --quiet
+                  git add .
+                  treefmt --no-cache
+                  git diff --exit-code
+                  touch $out
+                '';
+          };
 
-          treefmt = {
-            projectRootFile = "flake.nix";
-            programs.nixfmt.enable = true;
-            programs.ruff-format.enable = true;
-            programs.ruff-check.enable = true;
-            programs.mypy.enable = true;
-            programs.actionlint.enable = true;
+          formatter = pkgs.treefmt.withConfig {
+            runtimeInputs = [
+              pkgs.actionlint
+              pkgs.mypy
+              pkgs.nixfmt
+              pkgs.ruff
+            ];
+            settings.formatter = {
+              actionlint = {
+                command = "actionlint";
+                includes = [
+                  ".github/workflows/*.yml"
+                  ".github/workflows/*.yaml"
+                ];
+              };
+              # mypy needs the whole project, not the changed files treefmt passes
+              mypy = {
+                command = pkgs.runtimeShell;
+                options = [
+                  "-c"
+                  "exec mypy ."
+                ];
+                includes = [ "*.py" ];
+              };
+              nixfmt = {
+                command = "nixfmt";
+                includes = [ "*.nix" ];
+              };
+              ruff-check = {
+                command = "ruff";
+                options = [
+                  "check"
+                  "--fix"
+                ];
+                includes = [ "*.py" ];
+              };
+              ruff-format = {
+                command = "ruff";
+                options = [ "format" ];
+                includes = [ "*.py" ];
+              };
+            };
           };
         };
     };
